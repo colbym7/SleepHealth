@@ -1,0 +1,373 @@
+---
+title: "Stat 330 Project Proposal"
+authors: Colby Miller and Andrew Slack
+format: 
+  pdf:
+    embed-resources: true 
+---
+
+
+<style type="text/css">
+h1.title {
+  font-size: 40px;
+  text-align: center;
+}
+</style>
+
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(ggfortify)
+library(GGally)
+library(car)
+library(bestglm)  # for all subsets / stepwise methods
+library(glmnet)
+library(randomForest)
+
+```
+
+
+# 1 Group Members
+
+The members of our group are Colby Miller and Andrew Slack.
+
+# 2 Data Set
+
+We are using a dataset that deals with sleep hours and quality. 
+It is found on the kaggle website at https://www.kaggle.com/datasets/uom190346a/sleep-health-and-lifestyle-dataset
+
+There's variables on age, job, sleep hours, sleep quality, physical activity,
+stress, bmi, blood pressure, heart rate, steps, and sleep disorders.
+
+```{r}
+sleep_data <- read.csv('C:\\Users\\cjmsp\\Desktop\\Stat330\\330Project\\Sleep_health_and_lifestyle_dataset.csv')
+head(sleep_data)
+# Create new variable that factors in sleep
+# quality and duration
+sleep_data$AdjSleep = sleep_data$Sleep.Duration * 
+  (sleep_data$Quality.of.Sleep * .1)
+
+sleep_data <- sleep_data %>%
+  separate(Blood.Pressure, into = c("Systolic", "Diastolic"), sep = "/")
+
+# Convert the new columns to numeric
+# Male, Overweight, No Sleep Disorder
+sleep_data <- sleep_data %>%
+  mutate(Systolic = as.numeric(Systolic),
+         Diastolic = as.numeric(Diastolic))
+
+sleep_data <- sleep_data |>
+  mutate(
+    Gender = as.factor(Gender),
+    BMI.Category = as.factor(BMI.Category),
+    Sleep.Disorder = as.factor(Sleep.Disorder)
+    # Occupation
+  ) |>
+  mutate(BMI.Category = case_when(
+    BMI.Category %in% c("Normal Weight", "Normal") ~ "Normal",
+    BMI.Category %in% c("Obese", "Overweight") ~ "Overweight"
+  )) |>
+  mutate(
+    BMI.Category = as.factor(BMI.Category)
+  ) |>
+  mutate(Sleep.Disorder = case_when(
+      Sleep.Disorder %in% c("Sleep Apnea", "Insomnia") ~ 1,
+      Sleep.Disorder %in% c("None") ~ 0
+    )
+  )
+
+levels(sleep_data$BMI.Category)
+
+sleep_num <- NA
+sleep_num <- sleep_data |>
+  mutate(
+    Gender = as.integer(Gender),
+    BMI.Category = as.integer(BMI.Category),
+    Sleep.Disorder = as.integer(Sleep.Disorder)
+  )
+
+```
+
+
+# 3 Potential Questions of Interest
+
+Is there a relationship between stress level and quality of sleep/sleep duration?
+Is there a relationship between physical activity and quality of sleep/sleep duration?
+What other factors impact high quality sleeping?
+
+# 4 Exploratory Data Analysis
+
+```{r}
+scatter <- ggplot(data = sleep_data, aes(x=Stress.Level, y = Quality.of.Sleep)) +
+geom_point()
+scatter
+
+
+plot(density(sleep_data$AdjSleep), xlab = 'Adjusted Sleep (Hrs)', 
+     main = 'Distribution of Adjusted Sleep')
+abline(v = median(sleep_data$AdjSleep))
+
+
+#Can you come up with useful visualizations of your data 
+#that might help someone gain insight into your questions of interest 
+#prior to any formal statistical analysis being conducted?
+```
+```{r}
+plot(density(sleep_data$Daily.Steps), xlab = 'Daily Steps', main = 'Distribution
+of Steps')
+
+ggplot(sleep_data, aes(x = Daily.Steps, y = Quality.of.Sleep)) +
+  geom_point() +
+  labs(x = 'Daily Steps',
+       y = 'Quality of Sleep Rating',
+       title = 'Steps vs Quality of Sleep')
+
+```
+
+# 5 Preliminary Model Fit
+
+Select a variable from your dataset that makes sense to describe as a dependent or response variable, and another to describe as an explanatory or predictor variable. Fit the standard simple linear regression model. The SLR model you fit doesn't have to directly relate to one of your research questions, but you should provide a brief justification of why someone may be interested in the relationship characterized by your initial model.
+
+```{r}
+full_adjsleep_model <- lm(AdjSleep ~ Gender + Age + Physical.Activity.Level + Stress.Level + BMI.Category + Systolic + Diastolic + Heart.Rate + Daily.Steps + Sleep.Disorder, data = sleep_data)
+summary(full_adjsleep_model)
+
+sleep_data$resids <- full_adjsleep_model$residuals
+sleep_data$fitvals <- full_adjsleep_model$fitted.values
+```
+Quality of sleep is something that is important to many people today, and it is important to identify which variables effect changes in quality of sleep. Learning that stress level impacts sleep quality, should motivate individuals to discover methods of stress-reduction.
+
+
+Assess whether the regression assumptions are satisfied and provide interpretation for the estimated model coefficients and associated uncertainty estimates. You are welcome to use as many or as few code blocks as you wish in this section, but make sure that your analysis is easy to follow.
+
+```{r}
+# Linear
+scatter
+avPlots(full_adjsleep_model)
+#Assess assumptions: autoplot() function from ggfortify package may be useful
+#Interpret model output contained in summary(lm.fit)
+```
+
+There appears to be a negative, linear relationship between Stress Level and
+Quality of Sleep. It's difficult to determine the strength of the relationship
+with this ranking system that doesn't allow for continuous values.
+
+Independence - I learned while reading through the dataset that the data is synthetic.
+Likely not indepent.
+
+```{r}
+# Normality of Residuals
+autoplot(full_adjsleep_model, which = 2, ncol = 1, nrow = 1)  +
+scale_y_continuous(limits = c(-3.2, 3.2)) +
+coord_equal()
+
+# Shapiro-Wilk Test
+shapiro.test(sleep_data$resids)
+
+#
+transformed <- boxCox(full_adjsleep_model)
+sleep_.75 <- lm(I(AdjSleep^.75) ~ Gender + Age + Physical.Activity.Level + Stress.Level + BMI.Category + Systolic + Diastolic + Heart.Rate + Daily.Steps + Sleep.Disorder, data = sleep_data)
+summary(sleep_.75)
+
+shapiro.test(sleep_.75$residuals)
+```
+
+Given the low p-value and qqplot looking non-normal at the bottom tail, normality
+is not met.
+
+```{r}
+# Equal Variance
+autoplot(full_adjsleep_model, which = 3, ncol = 1, nrow = 1) +
+ scale_y_continuous(limits = c(0, 2)) +
+ scale_x_continuous(limits = c(0, 10))
+```
+The blue line looks pretty flat and straight. Residuals have equal spread from
+left to right.
+
+```{r}
+autoplot(full_adjsleep_model, which = 4, ncol = 1, nrow = 1)  +
+scale_y_continuous(limits = c(0, 1.25)) +
+ theme(aspect.ratio = 1)
+
+cd_cont_pos <- function(leverage, level, model) {sqrt(level*length(coef(model))*(1-leverage)/leverage)}
+cd_cont_neg <- function(leverage, level, model) 
+  {-cd_cont_pos(leverage, level, model)}
+# 
+cd_threshold <- 0.5
+autoplot(full_adjsleep_model, which = 5) +
+  stat_function(fun = cd_cont_pos,
+                args = list(level = cd_threshold, model = full_adjsleep_model),
+                xlim = c(0, 0.25), lty = 2, colour = "red") +
+  stat_function(fun = cd_cont_neg,
+                args = list(level = cd_threshold, model = full_adjsleep_model),
+                xlim = c(0, 0.25), lty = 2, colour = "red") +
+  scale_y_continuous(limits = c(-4, 4))
+```
+All the points are well bellow a Cook's Distance of .5, the Influential Point
+assumption is met.
+```{r}
+# Multi-Collinearity
+vif(full_adjsleep_model)
+mean(vif(full_adjsleep_model))
+```
+
+
+```{r}
+summary(sleep_model)
+
+```
+Our Estimate for the relationship between Stress Level and Quality of Sleep is -.60623. As Stress Level increases by 1, quality of sleep decreases by .60623 on average.
+The .01533 Std. Error gives us an idea of the variance of the sampling distribution of Beta 1.
+The residual standard tells us that on average our residuals differ in quality of sleep by .5255 than our regression line.
+
+```{r}
+full_adjsleep_model <- lm(AdjSleep ~ Gender + Age + Physical.Activity.Level + Stress.Level + BMI.Category + Systolic + Diastolic + Heart.Rate + Daily.Steps + Sleep.Disorder, data = sleep_data)
+sleep_x <- as.matrix(sleep_num[, c(2,3,7,8,9,10,11,12,13,14)]) # predictors
+sleep_y <- sleep_num[, 15] # response
+
+sleep_lasso_cv <- cv.glmnet(x = sleep_x,
+                          y = sleep_y, 
+                          type.measure = 'mse', 
+                          alpha = 1)
+
+sleep_lasso_cv$lambda.min
+sleep_lasso_cv$lambda.1se
+
+coef(sleep_lasso_cv, s = "lambda.min")
+coef(sleep_lasso_cv, s = "lambda.1se")
+```
+```{r}
+
+sleep_elastic_cv <- cv.glmnet(x = sleep_x,
+                          y = sleep_y, 
+                          type.measure = 'mse', 
+                          alpha = .5)
+
+sleep_elastic_cv$lambda.min
+sleep_elastic_cv$lambda.1se
+
+coef(sleep_elastic_cv, s = "lambda.min")
+coef(sleep_elastic_cv, s = "lambda.1se")
+
+elastic_model <- lm(AdjSleep ~ Gender + Age + Physical.Activity.Level + Stress.Level + BMI.Category + Systolic + Heart.Rate + Daily.Steps + Sleep.Disorder, data = sleep_data)
+
+vif(elastic_model)
+mean(vif(elastic_model))
+```
+```{r}
+alpha_values <- seq(0, 1, by = 0.1)  # Grid from 0 (Ridge) to 1 (LASSO)
+
+# Initialize storage for results
+results <- data.frame(alpha = numeric(), lambda.min = numeric(), cvm = numeric())
+
+# Loop through alpha values
+for (alpha in alpha_values) {
+  model <- cv.glmnet(sleep_x, sleep_y, alpha = alpha, family = "gaussian")
+  results <- rbind(results, data.frame(
+    alpha = alpha,
+    lambda.min = model$lambda.min,
+    cvm = min(model$cvm)  # Minimum cross-validation error
+  ))
+}
+
+# Find the best alpha
+best_alpha <- results[which.min(results$cvm), "alpha"]
+print(results)
+print(paste("Best alpha:", best_alpha))
+```
+
+```{r}
+best_alpha_sleep_elastic <- cv.glmnet(x = sleep_x,
+                          y = sleep_y, 
+                          type.measure = 'mse', 
+                          alpha = .7)
+
+best_alpha_sleep_elastic$lambda.min
+best_alpha_sleep_elastic$lambda.1se
+
+coef(best_alpha_sleep_elastic, s = "lambda.min")
+coef(best_alpha_sleep_elastic, s = "lambda.1se")
+
+summary(full_adjsleep_model)
+```
+
+```{r}
+# Load necessary library
+library(ggplot2)
+
+# Create a data frame with your data
+effect_sizes <- data.frame(
+  Predictor = c(
+    "(Intercept)",
+    "Gender (Male)",
+    "Age",
+    "Activity Level",
+    "Stress Level",
+    "BMI (Overweight)",
+    "Systolic",
+    "Diastolic",
+    "Heart Rate",
+    "Daily Steps",
+    "Sleep Disorder (True)"
+  ),
+  Estimate = c(
+    4.85, 0.664, 0.004, 0.004, -0.543, -1.308, 
+    -0.138, 0.172, 0.042, -8e-5, 0.36
+  ),
+  StdError = c(
+    0.613, 0.048, 0.89, 2.335, 0.019, 0.071,
+    0.014, 0.019, 0.007, 2e-5, 0.056
+  )
+)
+
+# Reorder the predictors for better visualization
+effect_sizes$Predictor <- factor(effect_sizes$Predictor, levels = rev(effect_sizes$Predictor))
+
+# Create the plot
+ggplot(effect_sizes, aes(x = Estimate, y = Predictor)) +
+  geom_point(size = 3) + # Points for estimates
+  geom_errorbarh(aes(xmin = Estimate - StdError, xmax = Estimate + StdError), height = 0.2) + # Error bars
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray") + # Reference line at 0
+  labs(
+    title = "Effect Size Plot",
+    x = "Effect Size (Estimate)",
+    y = "Predictors"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 10),
+    axis.title = element_text(size = 12)
+  )
+
+ggsave('effectsize.pdf', plot = last_plot(),  path = "C:\\Users\\cjmsp\\Desktop\\Stat330\\330Project\\")
+
+```
+
+```{r}
+split <- sample(1:374, size = nrow(sleep_data)/2)
+sleep_train <- sleep_data[split,c(2,3,7,8,9,10,11,12,13,14,15)]
+sleep_test <- sleep_data[-split,c(2,3,7,8,9,10,11,12,13,14,15)]
+
+sleep_rf <- randomForest(AdjSleep ~ .^2,
+                       data = sleep_train)
+
+print(sleep_rf)
+
+# Make Predictions
+pred_rf <- predict(sleep_rf, newdata = sleep_test)
+
+
+# Compute out-of-sample MSE
+mean((pred_rf - sleep_test$AdjSleep)^2)
+
+importance(sleep_rf)
+varImpPlot(sleep_rf)
+
+
+summary(full_adjsleep_model)
+# Lm -> MSE .09 R^2 .9529
+mean((pred_rf - sleep_test$AdjSleep)^2)
+# MSE .029 %Var explained 96.58
+
+```
+
